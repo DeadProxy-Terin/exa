@@ -124,26 +124,23 @@ class SafeExprEvaluator:
             return op_fn(cls._eval_node(node.operand, env))
         if isinstance(node, ast.BoolOp):
             # Short-circuit evaluation with Python semantics (issue #1):
-            # 'and' returns the first falsy operand, or the last operand if
-            # every operand is truthy; 'or' returns the first truthy operand,
-            # or the last operand if every operand is falsy. Operands after
-            # the deciding one are NEVER evaluated, so a right-hand side that
-            # would raise (index error, division by zero, unknown name, ...)
-            # is safely skipped when the left-hand side already decides the
-            # result.
+            # - `and` returns the first falsy operand, or the last operand.
+            # - `or` returns the first truthy operand, or the last operand.
             if isinstance(node.op, ast.And):
-                result = True
-                for value_node in node.values:
-                    result = cls._eval_node(value_node, env)
-                    if not result:
-                        return result
-                return result
-            result = False
-            for value_node in node.values:
-                result = cls._eval_node(value_node, env)
-                if result:
-                    return result
-            return result
+                val: Any = True
+                for operand in node.values:
+                    val = cls._eval_node(operand, env)
+                    if not val:
+                        return val
+                return val
+            if isinstance(node.op, ast.Or):
+                val = False
+                for operand in node.values:
+                    val = cls._eval_node(operand, env)
+                    if val:
+                        return val
+                return val
+            raise ExaRuntimeError(f"Unsupported boolean operator: {type(node.op).__name__}")
         if isinstance(node, ast.Compare):
             left = cls._eval_node(node.left, env)
             for op, right_node in zip(node.ops, node.comparators):

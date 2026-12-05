@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import inspect
 import re
 import time
-from typing import Any, Dict, Generator, List, Optional, Tuple
+from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 from .ast_nodes import (
     ASTNode,
@@ -127,19 +127,26 @@ class Interpreter:
         env: Dict[str, Any],
         has_upstream: bool,
         method_key: Optional[str] = None,
+        owner_key: Optional[str] = None,
     ) -> Any:
         # Check Class::Method invocation first (e.g. REYVATEIL.SING or Hero.NOW)
         with self.runtime._state_lock:
             is_class_call = len(tool_parts) == 2 and tool_parts[0] in self.runtime.classes
 
         if is_class_call:
-            cls_method = self.runtime.resolve_class_method(tool_parts[0], tool_parts[1])
-            if cls_method is None:
+            resolved_cls = self.runtime.resolve_class_method_with_owner(
+                tool_parts[0], tool_parts[1]
+            )
+            if resolved_cls is None:
                 raise ExaRuntimeError(
                     f"Class '{tool_parts[0]}' has no method '{tool_parts[1]}'"
                 )
+            owner_name, cls_method = resolved_cls
+            cls_owner_key = f"{owner_name}::{cls_method.name}"
             cls_key = f"{tool_parts[0]}::{cls_method.name}"
-            self.runtime.check_method_executable(cls_key)
+            self.runtime.check_method_executable(cls_owner_key)
+            if cls_key != cls_owner_key:
+                self.runtime.check_method_executable(cls_key)
 
             caller_supplied_input = has_upstream or (len(arg_nodes) > 0)
             if has_upstream and len(arg_nodes) == 0:
@@ -153,7 +160,11 @@ class Interpreter:
             cls_env = {"$IN": cls_in, "$STEP": env.get("$STEP", 1), "$ERR": env.get("$ERR")}
             if len(cls_method.stages) > 1:
                 return self._invoke_composite_with_plugins(
-                    cls_method, cls_env, has_upstream=caller_supplied_input, method_key=cls_key
+                    cls_method,
+                    cls_env,
+                    has_upstream=caller_supplied_input,
+                    method_key=cls_key,
+                    owner_key=cls_owner_key,
                 )
             return self._invoke_tool(
                 cls_method.tool_parts,
@@ -161,6 +172,7 @@ class Interpreter:
                 cls_env,
                 has_upstream=caller_supplied_input,
                 method_key=cls_key,
+                owner_key=cls_owner_key,
             )
 
         fn = self.runtime.resolve_tool(tool_parts)
@@ -190,7 +202,11 @@ class Interpreter:
 
         # Plugin middleware hooks (installed via INSTALL)
         with self.runtime._state_lock:
-            plugin_cfg = dict(self.runtime.plugins.get(method_key, {})) if method_key else {}
+            plugin_cfg: Dict[str, Any] = {}
+            if owner_key and owner_key != method_key:
+                plugin_cfg.update(self.runtime.plugins.get(owner_key, {}))
+            if method_key:
+                plugin_cfg.update(self.runtime.plugins.get(method_key, {}))
         max_retries = int(plugin_cfg.get("retry", 0))
         delay_secs = float(plugin_cfg.get("delay", 0))
         prefix = plugin_cfg.get("prefix")
@@ -264,10 +280,15 @@ class Interpreter:
         env: Dict[str, Any],
         has_upstream: bool,
         method_key: Optional[str] = None,
+        owner_key: Optional[str] = None,
     ) -> Any:
         """Evaluates a composite method with optional INSTALL middleware (retry/delay/prefix)."""
         with self.runtime._state_lock:
-            plugin_cfg = dict(self.runtime.plugins.get(method_key, {})) if method_key else {}
+            plugin_cfg: Dict[str, Any] = {}
+            if owner_key and owner_key != method_key:
+                plugin_cfg.update(self.runtime.plugins.get(owner_key, {}))
+            if method_key:
+                plugin_cfg.update(self.runtime.plugins.get(method_key, {}))
         max_retries = int(plugin_cfg.get("retry", 0))
         delay_secs = float(plugin_cfg.get("delay", 0))
         prefix = plugin_cfg.get("prefix")
@@ -608,13 +629,48 @@ class Interpreter:
             finally:
                 packet.gen.close()
 
-    @staticmethod
-    def _exec_uses_anon_method(exec_node: ExecNode) -> bool:
+    def _exec_uses_anon_method(self, exec_node: ExecNode) -> bool:
+        visited: Set[str] = set()
         for p in exec_node.pipelines:
             for st in p.stages:
-                if st.method_name == ".METHOD":
+                if self._stage_uses_anon_method(st, visited):
                     return True
-        return exec_node.fallback_method == ".METHOD"
+        if exec_node.fallback_method is not None:
+            if self._method_name_uses_anon(exec_node.fallback_method, visited):
+                return True
+        return False
+
+    def _method_name_uses_anon(self, name: str, visited: Set[str]) -> bool:
+        if name == ".METHOD":
+            return True
+        if name in visited:
+            return False
+        visited.add(name)
+        with self.runtime._state_lock:
+            m = self.runtime.methods.get(name)
+        if m is None:
+            return False
+        return any(self._stage_uses_anon_method(sub_st, visited) for sub_st in m.stages)
+
+    def _stage_uses_anon_method(self, st: StageNode, visited: Set[str]) -> bool:
+        if st.method_name is not None:
+            if self._method_name_uses_anon(st.method_name, visited):
+                return True
+        if st.inline_tool_parts and len(st.inline_tool_parts) == 2:
+            resolved = self.runtime.resolve_class_method_with_owner(
+                st.inline_tool_parts[0], st.inline_tool_parts[1]
+            )
+            if resolved is not None:
+                owner_name, cls_meth = resolved
+                cls_key = f"{owner_name}::{cls_meth.name}"
+                if cls_key not in visited:
+                    visited.add(cls_key)
+                    if any(
+                        self._stage_uses_anon_method(sub_st, visited)
+                        for sub_st in cls_meth.stages
+                    ):
+                        return True
+        return False
 
     def _exec_node(self, exec_node: ExecNode) -> None:
         used_anon = self._exec_uses_anon_method(exec_node)

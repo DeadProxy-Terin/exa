@@ -535,9 +535,8 @@ class Runtime:
         finally:
             if pushed_dir:
                 self._include_dir_stack.pop()
-            if prev_hymn.raw_code:
-                with self._state_lock:
-                    self.hymn_code = prev_hymn
+            with self._state_lock:
+                self.hymn_code = prev_hymn
 
     def _load_python_plugin(self, plugin_name: str, file_path: str) -> None:
         canon = os.path.normcase(os.path.realpath(os.path.abspath(file_path)))
@@ -925,16 +924,34 @@ class Runtime:
                 if key is not None:
                     if key in self.methods:
                         m = self.methods[key]
+                        perm_str = "b" + self.permissions.get(key, "111111111")
+                        is_susp = key in self.suspended
+                        plugs = dict(self.plugins.get(key, {}))
                     else:
                         cls_name, meth_name = key.split("::", 1)
-                        m = self.resolve_class_method(cls_name, meth_name)
+                        resolved = self.resolve_class_method_with_owner(cls_name, meth_name)
+                        owner_name, m = resolved if resolved is not None else (cls_name, None)
+                        owner_key = f"{owner_name}::{m.name}" if m is not None else key
+                        owner_perm = self.permissions.get(owner_key)
+                        call_perm = self.permissions.get(key)
+                        rank_admin = self.hymn_code.rank.upper() == "ANSUL"
+                        if owner_perm is not None and (
+                            owner_perm == "000000000" or (owner_perm[2] != "1" and not rank_admin)
+                        ):
+                            perm_str = "b" + owner_perm
+                        else:
+                            perm_str = "b" + (call_perm or owner_perm or "111111111")
+                        is_susp = (owner_key in self.suspended) or (key in self.suspended)
+                        plugs = dict(self.plugins.get(owner_key, {}))
+                        if key != owner_key:
+                            plugs.update(self.plugins.get(key, {}))
                     tool_desc = self._describe_method_tool(m)
                     info = {
                         "method": target,
                         "tool": tool_desc,
-                        "permission": "b" + self.permissions.get(key, "111111111"),
-                        "suspended": key in self.suspended,
-                        "plugins": dict(self.plugins.get(key, {})),
+                        "permission": perm_str,
+                        "suspended": is_susp,
+                        "plugins": plugs,
                     }
                     self._emit_raw(f"[DIVE] {json.dumps(info)}")
                     return info
@@ -1102,6 +1119,13 @@ class Runtime:
                     purged.append(name)
                 elif name in self.classes:
                     del self.classes[name]
+                    prefix = f"{name}::"
+                    for k in [k for k in self.permissions if k.startswith(prefix)]:
+                        del self.permissions[k]
+                    for k in [k for k in self.plugins if k.startswith(prefix)]:
+                        del self.plugins[k]
+                    for k in [k for k in self.suspended if k.startswith(prefix)]:
+                        self.suspended.discard(k)
                     purged.append(name)
         return f"PURGED: {', '.join(purged) if purged else 'none'}"
 

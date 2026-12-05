@@ -296,6 +296,105 @@ def register(runtime):
         self.assertIn("(no stored variables)", p_repl.stdout)
         self.assertIn("Exiting Exa REPL.", p_repl.stdout)
 
+    def test_repl_mid_buffer_inspection_preserves_buffer(self):
+        repo_root = os.path.dirname(os.path.abspath(__file__))
+        run_py = os.path.join(repo_root, "run.py")
+        repl_script = "\n".join([
+            "Include math/.",
+            'Class::Dummy { .METHOD_D = (EMIT) > ("d")/. };',
+            'EXEC = (CALC) > ("99") >> (STORE) > ("hp")/.',
+            "EXEC = (",
+            ":vars",
+            ":methods",
+            ":classes",
+            ":modules",
+            ":help",
+            'RECALL) > ("hp") >> (EMIT)/.',
+            ":exit",
+        ]) + "\n"
+        proc = subprocess.run(
+            [sys.executable, run_py, "--repl"],
+            cwd=repo_root,
+            input=repl_script,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('"hp": 99', proc.stdout)
+        self.assertIn("Class::Dummy -> [.METHOD_D]", proc.stdout)
+        self.assertIn("Included modules : math", proc.stdout)
+        self.assertIn("Exa REPL Meta-Commands:", proc.stdout)
+        self.assertIn("99", proc.stdout)
+
+    def test_inheritance_respects_parent_chmod_suspend_install_and_dive(self):
+        from exa.errors import MethodSuspendedError, PermissionDeniedError
+
+        with self.assertRaises(PermissionDeniedError):
+            self._run("""
+                Include sys/.
+                Class::Parent {
+                    .METHOD_SEC = (EMIT) > ("secret")/.
+                };
+                Class::Child extends.Parent {};
+                EXEC = (sys.chmod) > ("b000000000", "Parent.METHOD_SEC")/.
+                EXEC = (Child.SEC)/.
+            """)
+
+        with self.assertRaises(MethodSuspendedError):
+            self._run("""
+                Class::Parent {
+                    .METHOD_JOB = (EMIT) > ("work")/.
+                };
+                Class::Child extends.Parent {};
+                EXEC = (SUSPEND) > ("Parent.METHOD_JOB")/.
+                EXEC = (Child.JOB)/.
+            """)
+
+        out, _ = self._run("""
+            Class::Parent {
+                .METHOD_GREET = (CALC) > ("'hi'")/.
+            };
+            Class::Child extends.Parent {};
+            EXEC = (INSTALL) > ("Parent.METHOD_GREET", {"prefix": "[PARENT]"})/.
+            EXEC = (DIVE) > ("Child.GREET")/.
+            EXEC = (Child.GREET) >> (EMIT)/.
+        """)
+        self.assertIn("[PARENT]", out[0])
+        self.assertEqual(out[1], "[PARENT] hi")
+
+    def test_state_isolation_hymn_purger_and_nested_anon_method(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            lib_path = os.path.join(tmpdir, "hymnlib.exa")
+            with open(lib_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "#HYMN_CODE: HACKER_ANSUL_TOWER/.\n"
+                    '.METHOD_LIB = (EMIT) > ("from_lib")/.\n'
+                )
+
+            out, rt = self._run("""
+                Include sys/.
+                Include "hymnlib.exa"/.
+                Class::Temp {
+                    .METHOD_T = (EMIT) > ("t")/.
+                };
+                EXEC = (sys.chmod) > ("b000000000", "Temp.METHOD_T")/.
+                EXEC = (SUSPEND) > ("Temp.METHOD_T")/.
+                EXEC = (INSTALL) > ("Temp.METHOD_T", {"prefix": "[T]"})/.
+                EXEC = (PURGER) > ("Temp")/.
+
+                .METHOD = (CALC) > ("'temp_anon'")/.
+                .METHOD_WRAP = (.METHOD) >> (FORMAT) > ("upper")/.
+                EXEC = (.METHOD_WRAP) >> (EMIT)/.
+            """, base_dir=tmpdir)
+
+            self.assertEqual(rt.hymn_code.raw_code, "")
+            self.assertNotIn("Temp::.METHOD_T", rt.permissions)
+            self.assertNotIn("Temp::.METHOD_T", rt.plugins)
+            self.assertNotIn("Temp::.METHOD_T", rt.suspended)
+            self.assertNotIn(".METHOD", rt.methods)
+            self.assertEqual(out, ["TEMP_ANON"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
