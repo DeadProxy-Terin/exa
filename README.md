@@ -250,8 +250,8 @@ Supported REPL meta-commands:
 │   └── runtime.py        # Built-ins, stdlib, plugin/library loader, security
 ├── run.py                # CLI runner & multi-line REPL
 ├── test_v03.py           # v0.3 regression suite (7 tests)
-├── test_evaluator.py     # Unit & end-to-end tests for SafeExprEvaluator short-circuiting
-├── test_v04.py           # v0.4 feature & plugin test suite (7 tests)
+├── test_evaluator.py     # Unit & end-to-end tests for SafeExprEvaluator short-circuiting (47 tests)
+├── test_v04.py           # v0.4 feature & plugin test suite (10 tests)
 ├── test.exa              # Basic test script
 ├── ping.exa              # Network ping test script
 ├── stress_core.exa       # Non-interactive stress test (5000-item stream, REPLEKIA:8, etc.)
@@ -264,23 +264,12 @@ Supported REPL meta-commands:
 
 This repository is an active early prototype. The following concrete issues and edge cases have been identified and are open for PRs or discussion:
 
-1. **No short-circuit evaluation for `and` / `or` (`bug`, `good first issue`):**
-   `SafeExprEvaluator` (`exa/evaluator.py`) evaluates all operands of `ast.BoolOp` eagerly, so expressions like `len($IN) > 0 and $IN[0] == 1` fail on empty lists (`[]`).
-2. **`FORMAT` auto-prepend vs literal `"$IN"` & data re-interpolation (`bug`):**
+1. **`FORMAT` auto-prepend vs literal `"$IN"` & data re-interpolation (`bug`):**
    `EXEC = (SEQ) > (10, 12) >> (FORMAT) > ("step=$STEP:val=$IN") >> (EMIT)/.` fails because `_has_explicit_in_var()` only checks `VarNode`, causing `$IN` to be auto-prepended as a value into `format(10, "step=$STEP:val=$IN")`. Additionally, `_interpolate_vars()` can re-interpolate literal `"$IN"` text inside upstream values passed to `EMIT`.
-3. **Single-stage method aliases and single-stage looped methods (`bug`):**
+2. **Single-stage method aliases and single-stage looped methods (`bug`):**
    `.METHOD_B = (.METHOD_A)/.` fails and `.METHOD_LOOP = ((EMIT) > ("hi", $STEP) << doloop.C:3)/.` ignores its loop because `exa/interpreter.py` only expands methods in pipeline mode when `len(stages) > 1`.
-4. **Inherited `Class::Child` bypasses parent `chmod` / `SUSPEND` / `INSTALL` (`bug`, `security`):**
-   Calling an un-overridden method via `Child.METHOD` checks `Child::.METHOD_*` rather than the owning `Parent::.METHOD_*` permissions/suspend/plugin keys.
-5. **Composite streams with `INSTALL` / `Class::` lose laziness (`bug`, `performance`):**
+3. **Composite streams with `INSTALL` / `Class::` lose laziness (`bug`, `performance`):**
    `_eval_composite_method()` materializes streams via `list(pkt.gen)`, which can hang on infinite `doloop.UTE` streams inside composite methods when `INSTALL` or `Class::` is used. `SafeExprEvaluator` also re-parses AST on every stream item (no `lru_cache`), and `ast.Pow` lacks an exponent guard.
-6. **State isolation edge cases (`bug`):**
-   * An included `.exa` library with `#HYMN_CODE` can overwrite the caller's rank if the main script omitted `#HYMN_CODE`.
-   * `PURGER` on a `Class` removes `self.classes[name]` without clearing `ClassName::*` entries in `permissions`, `plugins`, and `suspended`.
-   * Anonymous `.METHOD` used inside a composite `.METHOD_WRAP` is not recursively cleaned up after `EXEC`.
-7. **REPL mid-buffer inspection (`good first issue`):**
-   Typing `:vars` or `:methods` while in `... >` continuation mode currently appends it to the code buffer instead of executing the inspection command.
-
 ---
 
 ## Roadmap (Towards Standalone Exa v1.0)
