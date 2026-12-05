@@ -253,7 +253,7 @@ def run_repl(show_ast: bool = False) -> None:
                 buffer_lines.clear()
                 print("(multi-line buffer cleared)")
                 continue
-            if buffer_lines and low in (":help", ":methods", ":classes", ":vars", ":modules"):
+            if buffer_lines and low in (":help", ":methods", ":classes", ":vars", ":modules", ":clear"):
                 _print_repl_meta(low, rt, interp)
                 continue
             if not buffer_lines or low in (":exit", ":quit"):

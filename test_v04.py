@@ -309,6 +309,7 @@ def register(runtime):
             ":classes",
             ":modules",
             ":help",
+            ":clear",
             'RECALL) > ("hp") >> (EMIT)/.',
             ":exit",
         ]) + "\n"
