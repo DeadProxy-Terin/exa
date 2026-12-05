@@ -66,6 +66,7 @@ Run the automated test suites:
 ```bash
 python test_v03.py
 python test_v04.py
+python test_evaluator.py
 ```
 
 ---
@@ -249,6 +250,7 @@ Supported REPL meta-commands:
 │   └── runtime.py        # Built-ins, stdlib, plugin/library loader, security
 ├── run.py                # CLI runner & multi-line REPL
 ├── test_v03.py           # v0.3 regression suite (7 tests)
+├── test_evaluator.py     # Unit & end-to-end tests for SafeExprEvaluator short-circuiting
 ├── test_v04.py           # v0.4 feature & plugin test suite (7 tests)
 ├── test.exa              # Basic test script
 ├── ping.exa              # Network ping test script
