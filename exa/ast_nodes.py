@@ -1,5 +1,5 @@
 """
-Token and Abstract Syntax Tree (AST) node definitions for Exa v0.3.
+Token and Abstract Syntax Tree (AST) node definitions for Exa v0.4.
 """
 
 from dataclasses import dataclass, field
