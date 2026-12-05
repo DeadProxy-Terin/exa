@@ -1,5 +1,5 @@
 """
-Lexical analyzer (Tokenizer) for Exa v0.3.
+Lexical analyzer (Tokenizer) for Exa v0.4.
 Supports hyphens in #HYMN_CODE values (e.g. SHURELIA_USER_TOWER-01).
 """
 
